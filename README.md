@@ -1,234 +1,135 @@
-# Stellaroid Earn
-
-> On-chain credential verification and learn-to-earn rewards built on Stellar Soroban — empowering SEA students to prove their skills and get paid instantly.
+# Stellaroid Vote
+> Tamper-proof, on-chain college elections powered by Stellar Soroban.
 
 ---
 
 ## Problem
-
-A graduating student in the Philippines cannot easily prove their credentials to employers or access financial opportunities, forcing them to rely on manual verification that delays hiring and limits income.
+Student council elections in Philippine universities are still run on paper ballots or closed Google Forms — both prone to manipulation, ballot-stuffing, and zero auditability. A student in UP Diliman has no way to independently verify that their vote was counted correctly or that the tally wasn't altered after the fact.
 
 ## Solution
-
-Stellaroid Earn builds a transparent on-chain system where each certificate has a unique, traceable identity anchored to its rightful owner. Students unlock XLM-based rewards and direct employer payments upon instant, tamper-proof credential verification — all powered by Soroban smart contracts on Stellar.
+Stellaroid Vote puts the entire election lifecycle on Stellar. An admin deploys the contract, registers candidates, and opens voting. Each student wallet signs exactly one vote transaction. Votes are recorded immutably on-chain. Anyone can query results in real time — no central authority can alter the tally.
 
 ---
 
 ## Stellar Features Used
-
 | Feature | Purpose |
 |---|---|
-| **Soroban smart contracts** | Core credential registry, tamper-detection, reward + payment logic |
-| **XLM transfers** | Student rewards and employer payouts via `token::Client` |
-| **Custom tokens / Stellar Asset Contract** | Optionally school-issued credential assets or USDC employer payments |
-| **Trustlines** | Students establish trustlines to receive school-issued credential tokens |
-| **On-chain events** | Every registration, verification, and payment emits a discoverable event |
+| **Soroban smart contracts** | Election logic, vote recording, duplicate prevention |
+| **Wallet-signed transactions** | Cryptographic proof that the voter authorised the vote |
+| **On-chain events** | Real-time result streaming to the frontend |
+| **Persistent storage** | Voter-address → candidate mapping survives ledger TTL |
 
 ---
 
-## Contract Functions
-
-| Function | Who calls it | What it does |
-|---|---|---|
-| `initialize` | Deployer / admin | One-time setup: stores admin address and XLM reward amount |
-| `register_certificate` | University / bootcamp (admin) | Anchors cert hash + owner wallet on-chain; rejects duplicates |
-| `verify_certificate` | Employer / DAO | Returns `bool` and emits on-chain event — tamper detection in one call |
-| `reward_student` | Anyone (after registration) | Transfers XLM reward to student; guarded by `rewarded` flag |
-| `link_payment` | Employer | Pays verified student directly via `transfer_from`; no manual check needed |
-| `get_certificate` | Read-only | Returns full `Certificate` struct for a given hash |
-| `get_reward_amount` | Read-only | Returns current reward amount in stroops |
-
----
-
-## Suggested MVP Timeline (Bootcamp)
-
+## Suggested MVP Timeline
 | Day | Milestone |
 |---|---|
-| 1 | Set up Rust + Soroban CLI, scaffold project, write `register_certificate` + `verify_certificate` |
-| 2 | Add `reward_student` + `link_payment`, write all 3 tests, confirm `cargo test` passes |
-| 3 | Deploy to testnet, build minimal React/Next.js frontend (register + verify flow) |
-| 4 | Connect wallet (Freighter), integrate Stellar SDK, wire up contract calls |
-| 5 | Polish demo flow, record pitch video, submit |
+| 1 | Contract written & unit tests passing |
+| 2 | Deploy to Stellar Testnet, verify CLI calls |
+| 3 | React frontend — admin panel + voting UI |
+| 4 | Connect Freighter wallet, live demo on testnet |
 
 ---
 
 ## Prerequisites
-
-- [Rust](https://www.rust-lang.org/tools/install) with the `wasm32-unknown-unknown` target
-- [Stellar CLI](https://developers.stellar.org/docs/tools/developer-tools/cli/install-cli) v22+
-- [Freighter Wallet](https://www.freighter.app/) (for frontend demo)
-
-```bash
-rustup target add wasm32-unknown-unknown
 ```
+rustup target add wasm32-unknown-unknown
+cargo install --locked soroban-cli@22.0.0
+```
+Rust edition 2021 or later required.
 
 ---
 
 ## Build
-
 ```bash
-# from the project root
-stellar contract build
-# or equivalently:
-cargo build --target wasm32-unknown-unknown --release
+soroban contract build
+# Output: target/wasm32-unknown-unknown/release/stellaroid_vote.wasm
 ```
-
-Output:
-```
-target/wasm32-unknown-unknown/release/stellaroid_earn.wasm
-```
-
----
 
 ## Test
-
 ```bash
 cargo test
 ```
-
-Expected output:
-```
-running 3 tests
-test test::test_register_and_reward_student ... ok
-test test::test_duplicate_registration_is_rejected ... ok
-test test::test_storage_state_after_registration ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored
-```
+Expected output: 3 tests pass (happy path, double-vote rejection, state verification).
 
 ---
 
 ## Deploy to Testnet
-
 ```bash
-# 1. Build first
-stellar contract build
+# 1. Fund a testnet account
+soroban keys generate --global admin --network testnet
+soroban keys fund admin --network testnet
 
-# 2. Deploy
-stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/stellaroid_earn.wasm \
-  --source <YOUR_KEYPAIR_ALIAS> \
+# 2. Deploy the contract
+soroban contract deploy \
+  --wasm target/wasm32-unknown-unknown/release/stellaroid_vote.wasm \
+  --source admin \
   --network testnet
+# → Returns CONTRACT_ID
 
-# Returns: <CONTRACT_ID>
-
-# 3. Initialize (set admin + reward = 1 XLM = 10_000_000 stroops)
-stellar contract invoke \
-  --id <CONTRACT_ID> \
-  --source <YOUR_KEYPAIR_ALIAS> \
+# 3. Initialise the election
+soroban contract invoke \
+  --id $CONTRACT_ID \
+  --source admin \
   --network testnet \
-  -- initialize \
-  --admin <ADMIN_ADDRESS> \
-  --reward_amount 10000000
-```
+  -- init_election \
+  --admin $(soroban keys address admin) \
+  --title "Student Council Elections 2026" \
+  --school "UP Diliman" \
+  --start_time 1750000000 \
+  --end_time 1760000000
 
----
-
-## Sample CLI Invocations
-
-### register_certificate
-```bash
-stellar contract invoke \
-  --id <CONTRACT_ID> \
-  --source <ADMIN_ALIAS> \
+# 4. Add a candidate
+soroban contract invoke \
+  --id $CONTRACT_ID \
+  --source admin \
   --network testnet \
-  -- register_certificate \
-  --issuer_authority <ADMIN_ADDRESS> \
-  --owner <STUDENT_WALLET_ADDRESS> \
-  --cert_hash "sha256:abc123deadbeef..." \
-  --title "BS Computer Science" \
-  --issuer "University of the Philippines"
-```
+  -- add_candidate \
+  --admin $(soroban keys address admin) \
+  --name "Maria Santos" \
+  --position "President"
 
-### verify_certificate
-```bash
-stellar contract invoke \
-  --id <CONTRACT_ID> \
-  --source <EMPLOYER_ALIAS> \
+# 5. Cast a vote (as a student wallet)
+soroban contract invoke \
+  --id $CONTRACT_ID \
+  --source student1 \
   --network testnet \
-  -- verify_certificate \
-  --cert_hash "sha256:abc123deadbeef..." \
-  --claimed_owner <STUDENT_WALLET_ADDRESS>
-# Returns: true
-```
+  -- cast_vote \
+  --voter $(soroban keys address student1) \
+  --candidate_id 1
 
-### reward_student
-```bash
-stellar contract invoke \
-  --id <CONTRACT_ID> \
-  --source <ANY_ALIAS> \
+# 6. Verify a vote was recorded
+soroban contract invoke \
+  --id $CONTRACT_ID \
+  --source admin \
   --network testnet \
-  -- reward_student \
-  --cert_hash "sha256:abc123deadbeef..." \
-  --xlm_token <NATIVE_XLM_TOKEN_ADDRESS>
-```
+  -- has_voted \
+  --voter $(soroban keys address student1)
+# → true
 
-### link_payment (employer pays student directly)
-```bash
-stellar contract invoke \
-  --id <CONTRACT_ID> \
-  --source <EMPLOYER_ALIAS> \
+# 7. Read current results
+soroban contract invoke \
+  --id $CONTRACT_ID \
+  --source admin \
   --network testnet \
-  -- link_payment \
-  --employer <EMPLOYER_ADDRESS> \
-  --cert_hash "sha256:abc123deadbeef..." \
-  --payment_token <USDC_TOKEN_ADDRESS> \
-  --amount 50000000
-# Transfers 5 USDC directly to the verified student wallet
-```
+  -- get_candidate \
+  --candidate_id 1
+# → { id: 1, name: "Maria Santos", position: "President", vote_count: 1 }
 
----
-
-## Architecture
-
-```
-University / Bootcamp
-      │
-      ▼
-register_certificate(hash, student_wallet, title, issuer)
-      │  stores: Certificate { owner, hash, title, issuer, issued_at, rewarded: false }
-      │  emits:  cert_registered(hash, owner)
-      ▼
-Student wallet receives XLM reward
-      │  reward_student(hash, xlm_token)
-      │  contract transfers reward_amount stroops → student
-      │  sets:   rewarded = true
-      │  emits:  student_rewarded(hash, owner, amount)
-      ▼
-Employer / DAO verifies credential
-      │  verify_certificate(hash, student_address) → bool
-      │  emits:  cert_verified(hash, claimed_owner, valid)
-      ▼
-Employer pays verified student directly
-      │  link_payment(employer, hash, payment_token, amount)
-      │  employer → student via transfer_from
-      │  emits:  payment_linked(hash, employer, student, amount)
-```
-
----
-
-## Vision & Purpose
-
-Stellaroid Earn turns academic credentials into a financial primitive on Stellar. For millions of students in the Philippines, Vietnam, and Indonesia, the gap between earning a certificate and being paid for it is filled with friction: manual verification, paper-based records, and delayed hiring. By anchoring credentials on-chain and coupling them directly to XLM rewards and employer payments, Stellaroid Earn removes that friction entirely — making skill verification instant, portable, and financially meaningful.
-
----
-
-## Repository Structure
-
-```
-stellaroid_earn/
-├── Cargo.toml
-├── README.md
-└── src/
-    ├── lib.rs      # Soroban contract
-    └── test.rs     # 3 contract tests
+# 8. Close the election
+soroban contract invoke \
+  --id $CONTRACT_ID \
+  --source admin \
+  --network testnet \
+  -- close_election \
+  --admin $(soroban keys address admin)
 ```
 
 ---
 ##Deployed Contract Link 
+
 [1] https://stellar.expert/explorer/testnet/tx/2e73a9627769655e5257f9d6d209a0a33ea457c8356922fcd23a2aa059459ff2
 [2] https://lab.stellar.org/r/testnet/contract/CDUVVVP7ZNP2SMSRLVBJDAIYF74WT6SVU3ZIQEZQYH62L6FG3FWHA42G
 
 ## License
-
-MIT © 2026 Stellaroid Earn Team
+MIT © 2026 Stellaroid Vote
